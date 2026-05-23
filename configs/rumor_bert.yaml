@@ -1,0 +1,14 @@
+model_name: hfl/chinese-roberta-wwm-ext
+max_length: 256
+# Task A (fact.json, ~99 samples per fold) uses this batch directly.
+# Task B (binary, ~400 samples) runs fine at 2x — override via CLI if needed.
+batch_size: 16
+eval_batch_size: 64
+learning_rate: 2.0e-5
+weight_decay: 0.01
+num_epochs: 5
+warmup_ratio: 0.1
+seed: 42
+fp16: true
+cv_folds: 5
+output_dir: outputs/models/rumor_bert

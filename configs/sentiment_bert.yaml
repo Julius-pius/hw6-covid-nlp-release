@@ -1,0 +1,16 @@
+model_name: hfl/chinese-roberta-wwm-ext
+max_length: 256
+batch_size: 64
+eval_batch_size: 128
+learning_rate: 2.0e-5
+weight_decay: 0.01
+num_epochs: 3
+warmup_ratio: 0.1
+seed: 42
+fp16: true
+# Weak-supervision: lexicon scores binned into {negative, neutral, positive}
+neg_threshold: -1.0
+pos_threshold: 1.0
+train_size: 50000
+val_size: 5000
+output_dir: outputs/models/sentiment_bert

@@ -1,0 +1,17 @@
+{
+  "val_metrics": {
+    "eval_loss": 0.039538510143756866,
+    "eval_accuracy": 0.9897959183673469,
+    "eval_macro_f1": 0.9898014565252596,
+    "eval_runtime": 4.9491,
+    "eval_samples_per_second": 1009.885,
+    "eval_steps_per_second": 8.082,
+    "epoch": 3.0
+  },
+  "lexicon_bert_agreement": 0.9889583126057109,
+  "bert_label_counts": {
+    "1": 395516,
+    "0": 78492,
+    "2": 28542
+  }
+}

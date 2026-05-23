@@ -1,0 +1,20 @@
+2026-04-24 12:54:10,053 | eda | INFO | fact: 124 | weibo: 324 | fc: 39196
+2026-04-24 12:54:10,176 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_fact_labels.png
+2026-04-24 12:54:10,321 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_weibo_timeline.png
+2026-04-24 12:54:10,629 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_tags_top30.png
+2026-04-24 12:54:10,711 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_fwd_comment.png
+2026-04-24 12:54:10,714 | eda | WARNING | news.parquet not found, skipping news EDA
+2026-04-24 12:54:10,772 | eda | INFO | legal: 1203
+2026-04-24 12:54:10,926 | eda | INFO |   saved /root/HW6/outputs/figures/legal_doc_len.png
+2026-04-24 12:54:10,928 | eda | INFO | EDA done.
+2026-04-24 13:01:02,377 | eda | INFO | fact: 124 | weibo: 324 | fc: 39196
+2026-04-24 13:01:02,495 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_fact_labels.png
+2026-04-24 13:01:02,644 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_weibo_timeline.png
+2026-04-24 13:01:02,892 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_tags_top30.png
+2026-04-24 13:01:02,974 | eda | INFO |   saved /root/HW6/outputs/figures/rumor_fwd_comment.png
+2026-04-24 13:01:08,420 | eda | INFO | news: 502550
+2026-04-24 13:01:13,308 | eda | INFO |   saved /root/HW6/outputs/figures/news_daily_volume.png
+2026-04-24 13:01:13,481 | eda | INFO |   saved /root/HW6/outputs/figures/news_title_len.png
+2026-04-24 13:01:13,914 | eda | INFO | legal: 1203
+2026-04-24 13:01:14,070 | eda | INFO |   saved /root/HW6/outputs/figures/legal_doc_len.png
+2026-04-24 13:01:14,071 | eda | INFO | EDA done.

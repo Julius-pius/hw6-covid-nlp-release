@@ -1,0 +1,94 @@
+{
+  "aggregate": {
+    "carrying_capacity_K": 42535.05600661849,
+    "intrinsic_growth_rate_r_per_day": 0.21145873426608186,
+    "inflection_day_offset": 26.987026878806656,
+    "inflection_date": "2020-02-17",
+    "doubling_time_days": 3.2779311905260307,
+    "r2": 0.9474406743963497
+  },
+  "per_rumor_top10_by_growth_rate": [
+    {
+      "rumor_code": "K1CaS7Qxf8qkd",
+      "rumor_text": "湖北游客若不想回国，泰国移民局可配合最长续签两个月",
+      "n_total": 1540,
+      "duration_hours": 52.25,
+      "growth_rate_per_day": 3.371270903153764,
+      "doubling_time_days": 0.2056041179934601
+    },
+    {
+      "rumor_code": "K1CaS7gNc66kd",
+      "rumor_text": "2020年的两院院士评选，屠呦呦再次落选。",
+      "n_total": 445,
+      "duration_hours": 58.333333333333336,
+      "growth_rate_per_day": 2.508921990376967,
+      "doubling_time_days": 0.2762729105243322
+    },
+    {
+      "rumor_code": "K1CaS7QFf7a8k",
+      "rumor_text": "武汉一天集中2次消杀",
+      "n_total": 485,
+      "duration_hours": 80.41666666666667,
+      "growth_rate_per_day": 1.845632000611394,
+      "doubling_time_days": 0.3755608812213538
+    },
+    {
+      "rumor_code": "K1CaS8wtk7K4k",
+      "rumor_text": "华春莹:那些背叛祖国的明星禁止使用中国护照",
+      "n_total": 659,
+      "duration_hours": 139.35,
+      "growth_rate_per_day": 1.1178856464159324,
+      "doubling_time_days": 0.6200519550297953
+    },
+    {
+      "rumor_code": "K1CaS7QNf7q4d",
+      "rumor_text": "乱上街的被抓去体育馆考黄冈密卷",
+      "n_total": 687,
+      "duration_hours": 167.61666666666667,
+      "growth_rate_per_day": 0.9353247867952851,
+      "doubling_time_days": 0.7410764585154255
+    },
+    {
+      "rumor_code": "K1CaS7Q9g8qYg",
+      "rumor_text": "武汉重症隔离病房里，一个小朋友对医生说的话",
+      "n_total": 609,
+      "duration_hours": 170.0,
+      "growth_rate_per_day": 0.9051978730884561,
+      "doubling_time_days": 0.7657410618906866
+    },
+    {
+      "rumor_code": "K1CaS7gNj6KYl",
+      "rumor_text": "2020年的两院院士评选，屠呦呦教授再次落选。",
+      "n_total": 485,
+      "duration_hours": 166.65,
+      "growth_rate_per_day": 0.8906065009450921,
+      "doubling_time_days": 0.7782866842139516
+    },
+    {
+      "rumor_code": "K1CaS7Q1e8agh",
+      "rumor_text": "顺丰快递员拦截N95口罩",
+      "n_total": 679,
+      "duration_hours": 196.1833333333333,
+      "growth_rate_per_day": 0.7976972579801652,
+      "doubling_time_days": 0.8689351425314545
+    },
+    {
+      "rumor_code": "K1CaS7gJl8qge",
+      "rumor_text": "2020年的两院院士评选，屠呦呦教授再次落选。",
+      "n_total": 1369,
+      "duration_hours": 236.01666666666668,
+      "growth_rate_per_day": 0.7343721197948849,
+      "doubling_time_days": 0.9438636923655898
+    },
+    {
+      "rumor_code": "K1CaS7QNf7qsk",
+      "rumor_text": "乱上街的被抓去体育馆考黄冈密卷",
+      "n_total": 337,
+      "duration_hours": 193.21666666666667,
+      "growth_rate_per_day": 0.7229293038650394,
+      "doubling_time_days": 0.9588035467010838
+    }
+  ],
+  "median_growth_rate_per_day": 0.722745194587613,
+  "median_doubling_time_days": 0.9590478507907529
+}

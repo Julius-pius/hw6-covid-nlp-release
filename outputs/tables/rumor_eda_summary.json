@@ -1,0 +1,18 @@
+{
+  "fact_total": 124,
+  "fact_by_label": {
+    "false": 62,
+    "uncertain": 43,
+    "true": 19
+  },
+  "weibo_total": 324,
+  "weibo_date_range": [
+    "2020-01-22 00:00:00",
+    "2020-03-03 00:00:00"
+  ],
+  "forward_comment_total": 39196,
+  "forward_by_kind": {
+    "forward": 31284,
+    "comment": 7912
+  }
+}

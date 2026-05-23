@@ -1,0 +1,10 @@
+{
+  "total_rumors_with_activity": 220,
+  "avg_n_forward": 96.55555555555556,
+  "avg_n_comment": 24.419753086419753,
+  "max_volume_rumor": 17784,
+  "daily_peak": {
+    "day": "2020-02-20",
+    "total": 14779
+  }
+}

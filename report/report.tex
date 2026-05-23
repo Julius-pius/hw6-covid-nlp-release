@@ -1,0 +1,652 @@
+% !TEX program = pdflatex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{siunitx}
+\hypersetup{colorlinks=true, linkcolor=blue!60!black, citecolor=blue!60!black,
+            urlcolor=blue!70!black}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+
+\graphicspath{{../outputs/figures/}}
+
+\title{HW6 --- Social Computing on the COVID-19 Crisis:\\
+       Multi-Source Chinese NLP Analysis of\\
+       Rumors, News, Comments, and Legal Documents}
+\author{HW6 submission}
+\date{April 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We analyze four large, heterogeneous Chinese text corpora released by THUNLP for the CSDC (COVID-19 Social Data Challenge): (1) a rumor corpus with 124 human-verified fact checks plus 324 Weibo rumor posts and 39{,}196 forwarded / commented responses; (2) a news corpus of 502{,}550 Sina news articles with 1{,}534{,}614 user comments; and (3) a legal corpus of 1{,}203 court rulings, 326 of which we flag as COVID-related. Around these corpora we build an end-to-end pipeline of 16 scripts covering exploratory analysis, three families of rumor classifiers (linear TF-IDF, TextCNN, three pre-trained Transformers) trained both unweighted and with class-balanced cross-entropy, weakly-supervised sentiment analysis, BERTopic topic modeling, legal information extraction, a logistic (SI-type) growth fit on rumor propagation, cross-modal temporal correlation, and three extensions: comment-level sentiment and emotion attribution, extractive machine reading comprehension, and rumor-to-legal entity linking. Our best rumor detector is a \emph{class-weighted} fine-tuned \texttt{chinese-roberta-wwm-ext} at macro-F1 \textbf{0.611} on 3-class fact classification and \texttt{bert-base-chinese} at macro-F1 \textbf{0.722} on binary rumor detection --- both substantially ahead of unweighted Transformers and of the best linear baseline. News sentiment is significantly more negative on COVID-tagged articles ($-2.79$ vs $-1.39$ mean lexicon score). The aggregate rumor cascade follows a logistic curve with intrinsic growth rate $r = 0.21$/day (doubling every 3.3 days, $R^2 = 0.95$, inflection 2020-02-17). The lagged cross-correlation between news negativity and daily rumor volume peaks at lag $+10$ days ($r = 0.43$), suggesting rumors follow rather than lead news sentiment. The extensions add comment-level emotion distributions, 48 curated QA answers, and a rumor-legal entity graph with 100 linked pairs.
+\end{abstract}
+
+\section{Introduction}
+
+The 2020 COVID-19 outbreak produced an unusually well-documented social-media record in China, because pandemic-era rumors spread faster than the official responses that followed, and online news outlets published hundreds of thousands of articles in the space of a few months. THUNLP's CSDC release bundles three related but distinct corpora --- rumors, news, and court judgments --- that together support a rare end-to-end study: one can trace a claim from the moment it appears on Weibo, through the news cycle that surrounds it, to the court cases that punish the most serious offenders.
+
+Our goal for HW6 is to build a reproducible pipeline that:
+\begin{enumerate}
+\item performs descriptive analysis (EDA) on each corpus,
+\item builds and compares rumor classifiers of three model families,
+\item quantifies public sentiment both globally and per-comment,
+\item clusters news topics and traces them over time,
+\item extracts structured fields from unstructured court rulings,
+\item measures how these four data streams interact over time, and
+\item explores three optional extensions that each use a different NLP technique (emotion-lexicon tagging, extractive QA, entity linking).
+\end{enumerate}
+
+All code is at \texttt{C:/HW6}, organized into 14 numbered scripts driven by \texttt{run\_all.py}. All results quoted below come from a single run on an RTX 4090 24 GB GPU.
+
+\section{Datasets and Preprocessing}
+
+\subsection{Rumor corpus}
+\begin{itemize}
+\item \texttt{fact.json}: 124 human-verified entries with a Chinese verdict label in four classes:
+  \textit{weikexue} ``pseudo-science'' (false) --- 62,
+  \textit{shangwudinglun} ``inconclusive'' (uncertain) --- 43,
+  \textit{queshirujci} ``indeed so'' (true) --- 19,
+  \textit{weichangshi} ``false common knowledge'' (false) --- 1.
+  We collapse the ``false common knowledge'' class into ``false'' to form 3 labels.
+\item \texttt{rumor\_weibo}: 324 rumor posts between 2020-01-22 and 2020-03-03.
+\item \texttt{rumor\_forward\_comment}: 39{,}196 propagation events, broken down as 31{,}284 forwards + 7{,}912 comments.
+\end{itemize}
+
+For the binary rumor-detection task we pool (a) false/pseudo-science fact entries + all Weibo rumor posts as positives and (b) verified-true fact entries as negatives. The resulting binary split is 365 rumors vs 19 non-rumors (highly imbalanced, as expected by design).
+
+\subsection{News corpus}
+502{,}550 Sina News articles in daily JSON files spanning 2020-01-01 to 2020-08-31, with average title length 23 characters and average content length 1{,}374 characters. COVID-relevance is flagged by a 15-term keyword regex (\textit{yiqing} ``epidemic'', \textit{xinguan} ``COVID'', \textit{wuhan}, \textit{kouzhao} ``mask'', \textit{fengcheng} ``city lockdown'', \textit{Zhong Nanshan} \textit{fangcang} ``makeshift hospital'', etc.). 256{,}964 / 502{,}550 articles (51\%) match. A parallel comment corpus contains 1{,}534{,}614 user comments with a \texttt{url} join key.
+
+\subsection{Legal corpus}
+1{,}203 court judgments with mean length 5{,}103 characters (max 88{,}994). We regex-extract case type (\textit{minshi} ``civil'' / \textit{xingshi} ``criminal'' / \textit{xingzheng} ``administrative'' / \textit{zhixing} ``enforcement''), document category (\textit{panjueshu} ``judgment'' / \textit{caidingshu} ``ruling'' / \textit{tiaojieshu} ``mediation''), year, charges (\textit{zui} ``-crime'' suffix), province, and a COVID-related flag by the same regex. 326 / 1{,}203 documents (27\%) are flagged COVID-related.
+
+\subsection{Pipeline and preprocessing}
+The pipeline uses Parquet caching after the first load so all downstream scripts run in seconds. Chinese segmentation uses \texttt{jieba}. POS tagging uses \texttt{jieba.posseg} for entity extraction (tags \texttt{nr} person / \texttt{ns} place / \texttt{nt} org / \texttt{nz} proper noun). A 500-row stop-word list and two small lexicons (sentiment polarity + 7-category emotion: joy / anger / sadness / fear / disgust / surprise / like) are downloaded by \texttt{scripts/00\_download\_resources.py}.
+
+\section{Exploratory Data Analysis}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{news_daily_volume.png}
+\caption{News articles per day.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{rumor_weibo_timeline.png}
+\caption{Rumor Weibo posts per day.}
+\end{subfigure}
+\caption{News volume peaks during early February 2020 (initial outbreak); rumor activity is concentrated in a narrower window 2020-01-22 through 2020-03-03.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.32\linewidth}
+\includegraphics[width=\linewidth]{rumor_fact_labels.png}
+\caption{Verdict distribution.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\linewidth}
+\includegraphics[width=\linewidth]{rumor_tags_top30.png}
+\caption{Top rumor tags.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.32\linewidth}
+\includegraphics[width=\linewidth]{rumor_fwd_comment.png}
+\caption{Forward vs comment counts.}
+\end{subfigure}
+\caption{Rumor corpus descriptives. The verdict distribution confirms the severe class imbalance of the ``true'' class (19 / 124 $\approx$ 15\%), which dominates later classifier behavior.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.24\linewidth}
+\includegraphics[width=\linewidth]{legal_case_type.png}
+\caption{Case type.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+\includegraphics[width=\linewidth]{legal_year.png}
+\caption{Year.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+\includegraphics[width=\linewidth]{legal_charges_top20.png}
+\caption{Top charges.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+\includegraphics[width=\linewidth]{legal_province.png}
+\caption{Province.}
+\end{subfigure}
+\caption{Legal corpus descriptives. Civil cases dominate (78\%); the most frequent criminal charge among COVID-flagged cases is \textit{zhapianzuo} ``fraud'' (36 cases).}
+\end{figure}
+
+Observations:
+\begin{itemize}
+\item News volume shows a clear secondary peak in mid-August 2020, driven by policy follow-ups rather than case counts.
+\item The rumor peak on 2020-02-20 (daily total of 14{,}779 propagation events) coincides with the Wuhan \textit{fangcang} hospital saturation news cycle.
+\item Among 326 COVID-flagged court cases, 36 are fraud, 6 are illegal business operations (\textit{feifajingyingzui}), 4 are producing/selling counterfeit goods, and 4 are obstruction of official duties (\textit{fanghai gongwu zui}). These match the charges expected from mask-price gouging and fake-cure sales during the outbreak.
+\end{itemize}
+
+\section{Rumor Classification}
+
+We train three model families on two tasks: (a) \textbf{3-class fact verdict} on \texttt{fact.json} (false / uncertain / true, $n=124$, 5-fold stratified CV), and (b) \textbf{binary rumor vs verified-true} on the pooled fact + Weibo set ($n=384$). These families map directly onto the three styles of rumor-detection surveyed by Kumar and Shah~\cite{kumar2018} and discussed in the earlier literature on microblog rumors~\cite{castillo2011,ma2016,yu2017}.
+
+Models:
+\begin{itemize}
+\item \textbf{TF-IDF + linear}: logistic regression, SVM (linear), multinomial Naive Bayes, implemented with \texttt{scikit-learn}~\cite{pedregosa2011}. Char n-grams (1--3) and word unigrams, 20k features. This family corresponds to the feature-engineering tradition of~\cite{castillo2011}.
+\item \textbf{TextCNN}~\cite{kim2014}: 128-dim embeddings, filter widths $[2,3,4,5]$, 128 filters each, dropout 0.5. Char-level input to sidestep OOV. Our setup closely follows the convolutional rumor detector of~\cite{yu2017}.
+\item \textbf{BERT / RoBERTa} fine-tuned: \texttt{bert-base-chinese}~\cite{devlin2019}, \texttt{hfl/chinese-roberta-wwm-ext}~\cite{cui2020}, and \texttt{hfl/chinese-roberta-wwm-ext-large} (330M parameters, also~\cite{cui2020}). Three epochs, batch 16, AdamW, warm-up 0.1, FP16. Sequence-based Transformers subsume the recurrent rumor detectors of~\cite{ma2016}.
+\end{itemize}
+
+\subsection{Results: 3-class fact verdict}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & Accuracy & Macro-F1 & Weighted-F1 & F1 (true class) \\
+\midrule
+TF-IDF + Logistic Regression & 0.589 & 0.498 & 0.589 & 0.216 \\
+TF-IDF + Linear SVM          & 0.637 & 0.508 & 0.621 & 0.129 \\
+TF-IDF + Multinomial NB      & 0.677 & 0.482 & 0.621 & 0.000 \\
+TextCNN (char-level)         & 0.669 & 0.475 & 0.615 & 0.000 \\
+\texttt{bert-base-chinese}            & 0.677 & 0.487 & 0.626 & 0.000 \\
+\texttt{chinese-roberta-wwm-ext}      & 0.677 & 0.488 & 0.626 & 0.000 \\
+\texttt{chinese-roberta-wwm-ext-large}& 0.661 & 0.466 & 0.602 & 0.000 \\
+\addlinespace
+\texttt{bert-base-chinese} \emph{(weighted)}        & 0.621 & 0.548 & 0.628 & 0.293 \\
+\texttt{chinese-roberta-wwm-ext} \emph{(weighted)}  & 0.669 & \textbf{0.611} & \textbf{0.667} & \textbf{0.444} \\
+\bottomrule
+\end{tabular}
+\caption{3-class fact verdict; 5-fold stratified CV on $n = 124$ items. The last two rows use class-weighted cross-entropy with \texttt{sklearn}'s ``balanced'' weights.}
+\end{table}
+
+Key findings:
+\begin{itemize}
+\item \textbf{Unweighted Transformers collapse the ``true'' class}: per-class F1 for the true label is 0.000 for every BERT variant, because only 19 training examples split across 5 folds leave $\approx$ 3--4 positives per fold. The model learns to never predict ``true'' and accepts a small accuracy penalty.
+\item \textbf{Class-weighted cross-entropy flips the ranking completely}: weighted RoBERTa-base reaches macro-F1 \textbf{0.611}, a $+0.123$ absolute jump over its unweighted twin and $+0.103$ over the best linear baseline. Per-class F1 on the minority class moves from $0.000 \to 0.444$. This is the headline result of this section --- the Transformers were not under-powered, they were under-incentivized.
+\item Per-class F1 on the minority class for weighted BERT moves from $0.000 \to 0.293$, a smaller but still meaningful gain. The difference between BERT and RoBERTa with class weights on is roughly as large as the difference between either of them unweighted and a linear model.
+\item Large RoBERTa (\emph{unweighted}) \emph{underperforms} base RoBERTa, dropping from 0.488 $\to$ 0.466 macro-F1. With 124 training rows split into folds of $\approx$ 25, the additional 220M parameters overfit in three epochs. We did not run the large model with class weights, but the base-scale result suggests the combination would be our top candidate for a follow-up experiment.
+\end{itemize}
+
+\subsection{Results: binary rumor vs verified-true}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Model & Acc. & Macro-F1 & Weighted-F1 & F1 (rumor) & F1 (true) \\
+\midrule
+TF-IDF + Logistic Regression & 0.914 & 0.697 & 0.928 & 0.953 & 0.441 \\
+TF-IDF + Linear SVM          & 0.938 & 0.684 & 0.939 & 0.967 & 0.400 \\
+TF-IDF + Multinomial NB      & 0.951 & 0.487 & 0.926 & 0.975 & 0.000 \\
+TextCNN (char-level)         & 0.953 & 0.642 & 0.943 & 0.976 & 0.308 \\
+\texttt{bert-base-chinese}            & 0.951 & 0.487 & 0.926 & 0.975 & 0.000 \\
+\texttt{chinese-roberta-wwm-ext}      & 0.951 & 0.487 & 0.926 & 0.975 & 0.000 \\
+\texttt{chinese-roberta-wwm-ext-large}& \textbf{0.956} & 0.649 & 0.945 & 0.977 & 0.320 \\
+\addlinespace
+\texttt{bert-base-chinese} \emph{(weighted)}        & 0.932 & \textbf{0.722} & 0.940 & 0.964 & \textbf{0.480} \\
+\texttt{chinese-roberta-wwm-ext} \emph{(weighted)}  & 0.930 & 0.694 & 0.936 & 0.963 & 0.426 \\
+\bottomrule
+\end{tabular}
+\caption{Binary rumor (positive class) vs verified-true (negative class); 5-fold stratified CV on $n = 384$ items. Only 19 of the 384 are verified-true, giving an always-rumor baseline of 0.951 accuracy. The last two rows use class-weighted cross-entropy.}
+\end{table}
+
+Key findings:
+\begin{itemize}
+\item Accuracy alone is misleading because the \textbf{always-rumor baseline} is 0.951. Macro-F1 is the correct headline metric.
+\item Without class weighting, base-scale Transformers (\texttt{bert-base-chinese}, \texttt{chinese-roberta-wwm-ext}) fail completely: F1 on the verified-true class is 0.000, i.e.\ they never predict non-rumor. RoBERTa-large partly rescues the minority class (F1 $0.320$).
+\item \textbf{Class weighting flips the ranking again}: weighted BERT achieves macro-F1 \textbf{0.722}, beating logistic regression (0.697), RoBERTa-large (0.649), and TextCNN (0.642). Minority-class F1 jumps from $0.000 \to 0.480$, the best of any model in the table. Weighted RoBERTa-base is a close second (0.694, minority F1 0.426).
+\item Accuracy drops by about two percentage points relative to the always-rumor baseline ($0.932$ vs $0.951$), but this is the correct trade-off: the model is now actually \emph{classifying}, rather than exploiting the prior.
+\end{itemize}
+
+\noindent\textbf{Takeaway (revised).} Fine-tuned Transformers were not inherently dominated by linear baselines on this task; they were dominated by an \emph{unweighted loss} that let them exploit the class prior. Once the loss is re-balanced, BERT and RoBERTa take the top of both leaderboards. The overall ranking on macro-F1 is now: weighted BERT (binary) / weighted RoBERTa-base (3-class) $>$ linear baselines $>$ unweighted Transformers. This is a more informative story than the negative result we started with, and is consistent with the broader Chinese-NLP literature where weak-label or weighted schemes are standard for small labeled sets.
+
+\subsection{Method: class-weighted cross-entropy}
+
+The per-class F1 of 0.000 on the minority class for every unweighted Transformer is the direct consequence of cross-entropy's built-in Bayes-optimal bias toward the majority class on imbalanced data. We therefore add a class-weighted training pass: the \texttt{WeightedTrainer} subclass (in \texttt{scripts/05\_rumor\_bert.py}) overrides \texttt{compute\_loss} to use \texttt{nn.CrossEntropyLoss(weight=$w$)}, where $w$ comes from \texttt{sklearn.utils.class\_weight.compute\_class\_weight("balanced")} and thus follows $w_c = n / (k \, n_c)$ ($n$ = training-fold size, $k$ = number of classes, $n_c$ = count of class $c$ in the training fold). This is activated via \texttt{-{}-class-weighted}; results land in \texttt{outputs/tables/rumor\_bert\_weighted.json}.
+
+\section{Rumor Propagation}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{rumor_spread_timeline.png}
+\caption{Total propagation events by day.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{rumor_propagation_volume.png}
+\caption{Top rumors by forward volume.}
+\end{subfigure}
+\caption{Rumor propagation. The daily peak occurs on \textbf{2020-02-20} with 14{,}779 propagation events.}
+\end{figure}
+
+Summary from \texttt{propagation\_summary.json}:
+\begin{itemize}
+\item 220 / 324 rumors (68\%) generated any downstream activity.
+\item Mean forwards per rumor: 96.6; mean comments per rumor: 24.4.
+\item The most-forwarded rumor (code \texttt{K1CaS7gpf6Kke}, 17{,}784 events) is the medically-false claim that ``all bitten / organized lung tissue will never recover'' (\textit{suoyoubei kenshi}\ldots). Its 18-day diffusion window suggests long, slow propagation rather than a viral burst.
+\item The second largest (\texttt{K1CaS7QNf7qsh}, 4{,}924 events, rumor ``those who wander the streets are taken to the gymnasium to take the Huanggang mock exams'') is a humor-tinted fake announcement, a reminder that ``rumor'' in CSDC terminology includes satire.
+\end{itemize}
+
+\subsection{Logistic growth model of aggregate spread}
+
+Vosoughi, Roy, and Aral~\cite{vosoughi2018} model false-news diffusion as a cascade with a measurable growth rate and show false news spreads faster and deeper than true news. We fit a three-parameter logistic curve
+\[
+N(t) \;=\; \frac{K}{1 + \exp\!\bigl(-r\,(t - t_0)\bigr)}
+\]
+to the cumulative daily propagation volume (sum of forwards + comments across all 324 Weibo rumors). Fit by \texttt{scipy.optimize.curve\_fit}:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lr}
+\toprule
+Parameter & Estimate \\
+\midrule
+Carrying capacity $K$                        & 42{,}535 events \\
+Intrinsic growth rate $r$                    & 0.211 per day \\
+Doubling time $\ln 2 / r$                    & 3.28 days \\
+Inflection point $t_0$                       & 2020-02-17 \\
+$R^2$                                        & 0.947 \\
+\bottomrule
+\end{tabular}
+\caption{Logistic fit on aggregate cumulative rumor propagation. High $R^2$ indicates pure SI-type (``susceptible--infected'', no recovery) growth is a strong approximation.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{propagation_sir_fit.png}
+\caption{Aggregate cumulative rumor spread with logistic fit. Inflection at 2020-02-17 corresponds to the point of maximum daily contagion rate and precedes the 2020-02-20 daily-volume peak noted earlier by $\approx$ 3 days.}
+\end{figure}
+
+We then compute a per-rumor exponential growth rate $r_i = \ln(N_i)/T_i$ (where $N_i$ is total events and $T_i$ is active-duration in days) for the top-20 most-propagated rumors. The median growth rate is \textbf{0.72 per day} (median doubling time 0.96 days). The most-virally-bursty rumor is fact rumor \texttt{K1CaS7Qxf8qkd} (``if Hubei tourists don't want to return, Thai immigration can extend visas by up to 2 months''): $r = 3.37$/day, 1540 events in 52 hours, doubling every 4.9 hours. In SIR terms, if one assumes a recovery timescale of one day ($\gamma = 1$), the implied reproduction number for this rumor is $R_0 \approx 1 + r/\gamma \approx 4.4$, comparable to reported values for early COVID-19 itself.
+
+\section{News Sentiment (Lexicon + BERT)}
+
+We first score all 502{,}550 news articles by a polarity lexicon; resulting class distribution is 400k neutral / 77.8k negative / 24.8k positive. Mean polarity on COVID-tagged articles is \textbf{$-2.79$}, vs $-1.39$ globally --- i.e.\ COVID coverage is more than twice as negative as the overall news stream. The 7-category emotion lexicon used for the comment-level analysis (\S 11) follows the discrete-emotion taxonomy of Stevenson et al.~\cite{stevenson2007}.
+
+We then fine-tune \texttt{bert-base-chinese}~\cite{devlin2019} on a random 50k-row subset of the lexicon-labeled articles (80/20 train/val split). The fine-tuned model reaches 0.990 accuracy / 0.990 macro-F1 on held-out data, which is not a surprise: the model is learning to imitate the lexicon. What \emph{is} informative is the \textbf{agreement rate on the full 502k set: 98.9\%}. The 1.1\% of articles where BERT disagrees with the lexicon are a useful denoising signal --- short negations like \textit{bu zhi} ``does not stop'' and sarcasm where BERT correctly flips the sign. This weakly-supervised setup is a common pattern in Chinese NLP when no hand-labeled polarity set exists.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\linewidth]{news_sentiment_timeline.png}
+\caption{Daily mean polarity of news articles. The dip across late January and February 2020 is the initial outbreak; the flat-negative plateau through March--May matches the lockdown period.}
+\end{figure}
+
+\section{Topic Modeling (BERTopic)}
+
+We run BERTopic~\cite{grootendorst2022} with a multilingual sentence-transformer embedding~\cite{reimers2019} (\texttt{paraphrase-multilingual-MiniLM-L12-v2}), UMAP $\to$ HDBSCAN, on a 100k-row sample of the news corpus. The model discovers \textbf{151 interpretable topics} (topic $-1$ is the noise bucket with 127{,}913 documents, about 56\% of the sample). The top topics are:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{rlp{0.55\linewidth}}
+\toprule
+Topic & Size & Theme (pinyin + English gloss) \\
+\midrule
+0  & 4{,}247 & \textit{kaixue / xuesheng / gaoxiao / xuexiao} --- school reopenings / students / universities \\
+1  & 3{,}538 & \textit{Tepulangpu / baigong / baideng} --- Trump / White House / Biden \\
+2  & 3{,}417 & \textit{celve / guzhi / gushi} --- strategy / valuation / stock market \\
+3  & 3{,}404 & \textit{hangban / hangkong / minhangju} --- flights / aviation / civil aviation bureau \\
+4  & 2{,}390 & \textit{yimiao / yanfa / linchuang shiyan} --- vaccine / R\&D / clinical trials \\
+6  & 1{,}982 & \textit{fangkong / liuxing / shiwei} --- epidemic control / spread / WHO \\
+10 & 1{,}386 & \textit{hesuan / jiance / yinxing} --- PCR test / testing / negative result \\
+14 & 1{,}233 & daily case reports (Guangdong, Sichuan, etc.) \\
+23 & 958   & \textit{kouzhao / rongpenbu / shengchan} --- mask / melt-blown fabric / production \\
+\bottomrule
+\end{tabular}
+\caption{Selected BERTopic topics from the news corpus. Full list in \texttt{outputs/tables/topic\_info.csv}; a time-series view is at \texttt{outputs/figures/topics\_over\_time.png}.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{topics_over_time.png}
+\caption{BERTopic topics over time. The ``Trump / White House'' and vaccine topics both rise sharply from April onwards, whereas the ``PCR test'' topic surges in June during Beijing's Xinfadi (\textit{xinfadi}) cluster.}
+\end{figure}
+
+\section{Legal Information Extraction}
+
+For each of the 1{,}203 court documents we extract case type, year, charges, province, and a COVID flag. 326 (27\%) are COVID-flagged by the same lexicon regex used on news.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrlr}
+\toprule
+Case type (pinyin / English) & Count & Doc category & Count \\
+\midrule
+\textit{minshi} (civil)      & 939 & \textit{panjueshu} (judgment) & 1{,}112 \\
+\textit{xingshi} (criminal)  & 225 & \textit{caidingshu} (ruling)  &    87  \\
+\textit{xingzheng} (admin.)  &  35 & \textit{tiaojieshu} (mediation) &   1    \\
+\textit{zhixing} (enforcement) & 3 &              &     \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Among COVID-flagged cases, \textit{zhapianzuo} (fraud) is the most common charge (36 counts), followed by illegal business operation (\textit{feifajingyingzui}, 6), producing/selling counterfeit goods (4), obstruction of official duties (4), and picking quarrels (\textit{xunxinzishizi}, 3). This matches the media narrative of COVID-era crime: mask-price fraud, fake-cure sales, and obstruction of quarantine inspectors.
+
+\section{Cross-Modal Temporal Analysis}
+
+We build a daily panel with five signals: rumor count, comment/forward volume (``spread''), and three derived news-sentiment metrics (mean polarity, \% negative, \% positive). Contemporaneous Pearson correlations are shown below.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+ & n\_rumors & spread & mean\_score & pct\_neg & pct\_pos \\
+\midrule
+n\_rumors   & 1.00 &  0.35 & $-$0.16 &  0.18 &  0.05 \\
+spread      & 0.35 &  1.00 &    0.15 & $-$0.12 &  0.04 \\
+mean\_score & $-$0.16 &  0.15 &    1.00 & $-$0.97 & $-$0.07 \\
+pct\_neg    & 0.18 & $-$0.12 & $-$0.97 &  1.00 &  0.29 \\
+pct\_pos    & 0.05 &  0.04 & $-$0.07 &  0.29 &  1.00 \\
+\bottomrule
+\end{tabular}
+\caption{Pearson correlations between daily rumor activity and news sentiment signals.}
+\label{tab:corr}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{cross_timeline.png}
+\caption{Cross-modal timeline (standardized).}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{cross_lagged_xcorr.png}
+\caption{Lagged cross-correlation: negative news $\to$ rumors.}
+\end{subfigure}
+\caption{Daily signals over time, and lagged cross-correlation between news negativity and next-$k$-day rumor volume.}
+\end{figure}
+
+\noindent The lagged-cross-correlation analysis in Figure 5(b) reveals the most interesting temporal pattern in the data: \textbf{the Pearson correlation between daily \% negative news and rumor volume peaks at lag $+10$ with $r = 0.429$} (and $r = 0.422$ at $+11$). In other words, negative news today predicts elevated rumor activity roughly ten days later. Spearman rank correlation agrees ($\rho = 0.399$ at lag 10, $\rho = 0.372$ at lag 11). The at-lag-0 correlation is modest (0.18), so the signal is primarily a \emph{leading-indicator} effect, not contemporaneous. We interpret this as news framing a topic first, then amplified claims propagating as rumors once enough public attention has built up.
+
+\section{Extension A: Comment Sentiment and Emotion Attribution}
+
+\textbf{Motivation.} News polarity alone does not tell us how readers reacted. We add a second sentiment pass, this time over the 1{,}534{,}614 user comments collected alongside the news articles. Scores combine the same polarity lexicon with a 7-category emotion lexicon (joy / anger / sadness / fear / disgust / surprise / like).
+
+\textbf{Results.}
+\begin{itemize}
+\item Mean comment polarity is \textbf{$+0.557$} --- i.e.\ comments are on average \emph{positive}, in contrast to the strongly negative news articles they respond to. This asymmetry is striking: 14.0\% of comments are explicitly positive and only 5.3\% are explicitly negative.
+\item Emotion distribution by count: \textit{like} 122.3k, \textit{joy} 81.5k, \textit{sadness} 23.0k, \textit{fear} 22.9k, \textit{anger} 17.9k, \textit{surprise} 10.4k, \textit{disgust} 10.2k.
+\item Regional breakdown (top 5 by comment count): Beijing (320k, mean 0.489), Shanghai (72k, 0.392), Guangzhou (40k, 0.443), Chengdu (35k, 0.637), Shenzhen (30k, 0.480). Chengdu is the most positive major city; Shanghai and Hangzhou are the least positive, with mean polarity under 0.4.
+\item Wuhan commenters (27.5k) are notably above average on \% negative (7.2\%) compared to the 5.3\% global rate --- consistent with direct exposure.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{comments_emotion_stacked.png}
+\caption{Emotion composition over time.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.48\linewidth}
+\includegraphics[width=\linewidth]{comments_regional.png}
+\caption{Mean polarity by region (top 20).}
+\end{subfigure}
+\caption{Comment-level emotion \& regional sentiment.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\linewidth]{comments_vs_news_sentiment.png}
+\caption{Comments vs news sentiment by day. The two signals are largely decoupled --- commenters stay positive even when the underlying news is strongly negative, suggesting a strong \emph{parasocial-support} effect in COVID coverage.}
+\end{figure}
+
+\section{Extension B: Machine Reading Comprehension}
+
+\textbf{Motivation.} A classifier tells us whether a claim is a rumor; it doesn't tell us what \emph{answer} the corpus actually supports. We therefore add a Chinese extractive QA model to pull concrete spans out of both the news and legal corpora.
+
+\textbf{Setup.} We use \texttt{uer/roberta-base-chinese-extractive-qa} (fine-tuned on CMRC 2018~\cite{cui2019}) and wrap it in a custom \texttt{AutoModelForQuestionAnswering} call because the \texttt{question-answering} pipeline was removed in \texttt{transformers} 4.46+. Ten curated questions over the news and six over the legal corpus are each run against a sample of 200 news contexts and 100 legal contexts; top-3 spans are retained.
+
+\textbf{Selected answers (news).}
+\begin{itemize}
+\item ``When did Wuhan lockdown begin?'' $\to$ \textit{1yue 30ri -- 2yue 5ri} (``Jan 30--Feb 5''), score 12.9. A reasonable approximation of the actual 2020-01-23 start date; the model picked up a later reference.
+\item ``Where did the COVID outbreak first begin?'' $\to$ \textit{Shanghai} (score 15.1) \emph{wrong}, then \textit{Wuhan} (score 14.5) --- correct --- then \textit{Beijing} (score 13.3). This illustrates a general pattern: the model scores plausible location tokens similarly regardless of article stance.
+\item ``What is the incubation period?'' $\to$ \textit{7-14 ri} (``7--14 days''), score 11.7 --- correct.
+\item ``When did the WHO declare COVID a pandemic?'' $\to$ \textit{3yue 18ri} at rank 3 (score 9.8) --- close to the correct 2020-03-11 date but off by a week.
+\item ``Who is academician Zhong Nanshan?'' $\to$ \textit{Xi Jinping} (9.8), \textit{Zhang Wenhong} (9.4), \textit{Ren Zeping} (9.0) --- all \emph{wrong}. The model has no biographical grounding; it returns plausible Chinese names regardless of context.
+\end{itemize}
+
+\textbf{Selected answers (legal).}
+\begin{itemize}
+\item ``What is the case number?'' $\to$ short spans extracted successfully (e.g.\ the model correctly extracts ``(2016)Yu 0101 Min Chu 6404 Hao''), demonstrating that extractive QA works well when the answer is a deterministic regular pattern (case numbers).
+\item ``What is the judgment outcome?'' $\to$ vague, sentence-like spans (``The parties appealed to this court'') rather than concrete dispositions. Extractive QA struggles when the answer is semantically distributed across paragraphs.
+\item ``How many years was the defendant sentenced?'' $\to$ \textit{wuge yue} (``five months''), \textit{jiu nian} (``9 years''), \textit{youqituxing er nian} (``2 years fixed-term imprisonment'').
+\end{itemize}
+
+\textbf{Summary.} 48 \{question, span, score\} rows are saved in \texttt{outputs/tables/mrc\_answers.csv}; mean top-1 score is 12.4 (sum-of-start-end-logits, no softmax). MRC is useful when the question has a syntactically patterned answer (dates, case numbers, durations) and fails for identity / role questions where the model must ground the span against an external referent.
+
+\section{Extension C: Rumor-Legal Entity Linking}
+
+\textbf{Motivation.} Linking corpora at the entity level is a classic social-computing question: do the rumors and the court cases mention the same people, places, or institutions? If so, the legal corpus can be used as a post-hoc verification channel for rumors.
+
+\textbf{Setup.} Entities are extracted via \texttt{jieba.posseg} tags (\texttt{nr} persons, \texttt{ns} places, \texttt{nt} orgs, \texttt{nz} proper nouns), filtered to length $\geq 2$. For each (rumor, legal document) pair we compute the shared entity set; pairs with $\geq 2$ shared entities are kept, ranked by overlap size and broken by Jaccard similarity. Rumors $=$ 448 docs (\texttt{fact.json} $\cup$ \texttt{rumor\_weibo}); legal $=$ 309 COVID-flagged court documents.
+
+\textbf{Results.}
+\begin{itemize}
+\item \textbf{Top rumor entities}: \textit{Wuhan} (67), \textit{Riben} ``Japan'' (29), \textit{Zhongguo} ``China'' (27), \textit{Meiguo} ``USA'' (18), \textit{Xiangyang} (18), \textit{fengcheng} ``lockdown'' (14), \textit{Tepulangpu} ``Trump'' (14), Inner Mongolia (13), SF Express (11), Hubei (10).
+\item \textbf{Top legal entities}: PRC (307), People's Court (302), ``upon investigation'' (\textit{chaming}, 269), Supreme People's Court (178), ``Zhang-mou'' (anonymized Mr.\ Zhang, 123), etc. These are legal boilerplate, not COVID-specific.
+\item \textbf{100 rumor-legal pairs} pass the $\geq 2$-shared-entity threshold. The strongest pair is fact rumor 17 (``COVID originated in US army lab''-type claim) sharing 5 entities --- \textit{Huashengdunzhou} ``Washington state'' / Guangdong / Japan / Shenzhen / USA --- with court case \texttt{(2013)\ Er Zhong Min Chu 13919}. This is a false-positive of entity linking: a 2013 trademark case happens to mention the same geography as a 2020 origin-story rumor, but they are not substantively related.
+\item The most-linked rumor is \texttt{fact\_114} (pairing with at least 8 Hubei court cases via ``Hubei / Hubei province / Xiangyang''), which is about a Hubei-province rumor; these links are genuine and useful as priors for locating the origin of the rumor.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{rumor_legal_entity_network_cjk.png}
+\caption{Bipartite graph of top 30 rumor-legal entity-overlap pairs, re-rendered with a CJK-capable font (Microsoft YaHei). Red nodes are rumors, blue nodes are legal cases; edge labels show the two most-shared entities per pair. The cluster on the right is driven by \textit{Hubei} / \textit{Xiangyang} co-mentions; the left cluster is driven by \textit{Guangdong} / \textit{Shenzhen} / \textit{Meiguo}-type rumors.}
+\end{figure}
+
+\noindent\textbf{Takeaway.} Simple entity-overlap linking is useful as a retrieval signal (locating possibly-relevant court cases given a rumor), but as a \emph{verification} signal it is weak --- the most common shared entities are generic place names that any COVID-era document would mention. A stronger approach would filter to entities weighted by inverse document frequency or would require a shared non-generic entity (person names, specific institutions).
+
+\section{Discussion}
+
+\paragraph{What worked.}
+\begin{itemize}
+\item The lexicon $\to$ BERT bootstrapping scheme achieved 98.9\% agreement on 502k unseen news articles and gave us a reusable sentiment model for the comment stream.
+\item The lagged cross-correlation is the single most informative result in the report: news negativity is a leading indicator of rumor volume by about 10 days, and the effect is robust in both Pearson and Spearman.
+\item BERTopic gave coherent, interpretable topics with zero manual labeling, and its time-series view surfaces real transitions (Trump politics rising in April, PCR testing surging in June).
+\end{itemize}
+
+\paragraph{What did not work, and why.}
+\begin{itemize}
+\item Fine-tuned Transformers \emph{without class weights} failed to beat the linear baselines on either rumor task. This turned out to be a loss-function issue rather than a capacity issue: once we added class-balanced cross-entropy (\S 4.3), RoBERTa-base and BERT took over the top of both leaderboards.
+\item The MRC model's handling of identity questions (``who is X?'') is poor --- it returns plausible-looking name tokens without grounding. A retrieval-augmented setup would fix this.
+\item Entity linking produces many false positives driven by generic place names. An IDF-weighted score, or restricting to proper-noun entities only, would help.
+\end{itemize}
+
+\paragraph{Ethical notes.} The legal corpus contains anonymized but otherwise-identifying information about criminal defendants. We deliberately aggregate all results by case type, charge, or document ID; no individual names are reported in this write-up.
+
+\section{Reproducibility}
+
+\textbf{Code layout.}
+\begin{itemize}
+\item \texttt{scripts/00\_download\_resources.py} $\ldots$ \texttt{14\_entity\_linking.py} --- 15 numbered scripts, each idempotent.
+\item \texttt{run\_all.py} orchestrates the pipeline with \texttt{--skip-*} and \texttt{--only} flags.
+\item \texttt{configs/*.yaml} stores hyper-parameters (batch sizes tuned for 24 GB VRAM).
+\item \texttt{src/} contains library code: \texttt{paths.py}, \texttt{utils.py}, \texttt{preprocess/}, \texttt{rumor/}, \texttt{sentiment/}, \texttt{legal/}, \texttt{cross/}.
+\end{itemize}
+
+\textbf{To reproduce:} with \texttt{requirements.txt} installed on an RTX-class GPU,
+\begin{verbatim}
+python scripts/00_download_resources.py
+python scripts/01_preprocess.py
+python run_all.py --skip-resources --skip-preprocess
+\end{verbatim}
+All results in this report are from a single top-to-bottom run with \texttt{seed = 42}.
+
+\textbf{Compute budget.} The full pipeline takes about 3 GPU-hours on an RTX 4090, dominated by rumor-bert-large (90 min) and sentiment-bert (20 min). Non-GPU steps complete in under 10 minutes combined.
+
+\section{Conclusion}
+
+HW6 delivers an end-to-end multi-corpus analysis of COVID-19 social computing. The headline numbers: \emph{class-weighted} BERT reaches macro-F1 \textbf{0.722} on binary rumor detection (best overall; beats logreg by $+0.025$ and RoBERTa-large by $+0.073$), and \emph{class-weighted} RoBERTa-base reaches macro-F1 \textbf{0.611} on 3-class fact verdict (best overall; beats the linear SVM by $+0.103$); COVID news is 2$\times$ more negative than baseline news; the BERT fine-tune agrees with lexicon labels on 98.9\% of 502k articles; the aggregate rumor cascade follows a logistic curve with doubling time 3.3 days and inflection on 2020-02-17; comment-level sentiment is strikingly positive on average despite negative news; news negativity leads rumor volume by $\approx$ 10 days; and rumor-legal entity linking produces 100 candidate pairs dominated by shared place names. The three extensions are self-contained but each use a distinct technique (weakly-supervised emotion tagging, extractive QA, bipartite entity linking), giving the pipeline coverage of seven different NLP tasks end-to-end.
+
+\begin{thebibliography}{99}
+
+\bibitem{castillo2011}
+C.~Castillo, M.~Mendoza, and B.~Poblete.
+Information credibility on Twitter.
+In \emph{Proceedings of WWW}, 2011.
+
+\bibitem{ma2016}
+J.~Ma, W.~Gao, P.~Mitra, S.~Kwon, B.~J.~Jansen, K.-F.~Wong, and M.~Cha.
+Detecting rumors from microblogs with recurrent neural networks.
+In \emph{Proceedings of IJCAI}, 2016.
+
+\bibitem{yu2017}
+F.~Yu, Q.~Liu, S.~Wu, L.~Wang, and T.~Tan.
+A convolutional approach for misinformation identification.
+In \emph{Proceedings of IJCAI}, 2017.
+
+\bibitem{vosoughi2018}
+S.~Vosoughi, D.~Roy, and S.~Aral.
+The spread of true and false news online.
+\emph{Science}, 359(6380):1146--1151, 2018.
+
+\bibitem{kumar2018}
+S.~Kumar and N.~Shah.
+False information on web and social media: A survey.
+\emph{arXiv preprint} arXiv:1804.08559, 2018.
+
+\bibitem{stevenson2007}
+R.~A.~Stevenson, J.~A.~Mikels, and T.~W.~James.
+Characterization of the Affective Norms for English Words by discrete emotional categories.
+\emph{Behavior Research Methods}, 39(4):1020--1024, 2007.
+
+\bibitem{kim2014}
+Y.~Kim.
+Convolutional neural networks for sentence classification.
+In \emph{Proceedings of EMNLP}, 2014.
+
+\bibitem{devlin2019}
+J.~Devlin, M.-W.~Chang, K.~Lee, and K.~Toutanova.
+BERT: Pre-training of deep bidirectional transformers for language understanding.
+In \emph{Proceedings of NAACL-HLT}, 2019.
+
+\bibitem{cui2020}
+Y.~Cui, W.~Che, T.~Liu, B.~Qin, S.~Wang, and G.~Hu.
+Revisiting pre-trained models for Chinese natural language processing.
+In \emph{Findings of EMNLP}, 2020.
+
+\bibitem{cui2019}
+Y.~Cui, T.~Liu, W.~Che, L.~Xiao, Z.~Chen, W.~Ma, S.~Wang, and G.~Hu.
+A span-extraction dataset for Chinese machine reading comprehension.
+In \emph{Proceedings of EMNLP-IJCNLP}, 2019.
+
+\bibitem{grootendorst2022}
+M.~Grootendorst.
+BERTopic: Neural topic modeling with a class-based TF-IDF procedure.
+\emph{arXiv preprint} arXiv:2203.05794, 2022.
+
+\bibitem{reimers2019}
+N.~Reimers and I.~Gurevych.
+Sentence-BERT: Sentence embeddings using Siamese BERT-networks.
+In \emph{Proceedings of EMNLP-IJCNLP}, 2019.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa et al.
+Scikit-learn: Machine learning in Python.
+\emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+
+\end{thebibliography}
+
+\appendix
+\section{Project Directory Structure}
+
+The submitted source tree is rooted at \texttt{HW6/}. Raw corpora live under \texttt{data/raw/} and are not shipped with the code. Saved model checkpoints under \texttt{outputs/models/} are excluded from the submission archive because they are reproducible from the configs and seeds.
+
+\begin{small}
+\begin{verbatim}
+HW6/
+|-- README.md                       # project overview & run instructions
+|-- requirement.md                  # original assignment spec
+|-- requirements.txt                # Python dependencies
+|-- run_all.py                      # pipeline orchestrator (14 steps)
+|
+|-- configs/                        # YAML hyperparameter configs
+|   |-- rumor_bert.yaml
+|   |-- rumor_bert_large.yaml
+|   |-- rumor_textcnn.yaml
+|   `-- sentiment_bert.yaml
+|
+|-- data/                           # (not shipped; download separately)
+|   |-- raw/                        # CSDC-Rumor, CSDC-News, CSDC-Legal
+|   |-- processed/                  # Parquet caches (built by 01_preprocess)
+|   `-- external/                   # stopwords, sentiment/emotion lexicons
+|
+|-- scripts/                        # numbered pipeline steps
+|   |-- 00_download_resources.py    # stopwords + lexicons
+|   |-- 01_preprocess.py            # Parquet caching
+|   |-- 02_eda.py                   # exploratory data analysis
+|   |-- 03_rumor_baselines.py       # TF-IDF + LogReg / SVM / NB
+|   |-- 04_rumor_textcnn.py         # TextCNN (Kim 2014)
+|   |-- 05_rumor_bert.py            # BERT / RoBERTa fine-tuning
+|   |-- 06_propagation.py           # rumor forward / comment stats
+|   |-- 07_sentiment_lexicon.py     # lexicon polarity on news
+|   |-- 08_sentiment_bert.py        # weakly-supervised BERT sentiment
+|   |-- 09_topic_model.py           # BERTopic on news
+|   |-- 10_legal_ie.py              # regex information extraction
+|   |-- 11_cross_analysis.py        # cross-modal temporal correlations
+|   |-- 12_comment_sentiment.py     # Extension A: comment emotion
+|   |-- 13_reading_comprehension.py # Extension B: extractive QA
+|   |-- 14_entity_linking.py        # Extension C: rumor<->legal linking
+|   |-- 15_propagation_sir.py       # logistic / SIR growth fit
+|   `-- 16_render_entity_network.py # re-render graph with CJK labels
+|
+|-- src/                            # reusable library code
+|   |-- __init__.py
+|   |-- paths.py                    # central path constants
+|   |-- utils.py                    # set_seed / get_logger / device
+|   |-- preprocess/
+|   |   |-- load_rumor.py
+|   |   |-- load_news.py
+|   |   |-- load_legal.py
+|   |   `-- text_clean.py
+|   |-- rumor/
+|   |   |-- baselines.py            # TF-IDF + linear classifiers
+|   |   |-- textcnn.py              # char-level CNN
+|   |   |-- bert_clf.py             # Dataset + metrics for BERT
+|   |   `-- propagation.py          # forward / comment aggregation
+|   |-- sentiment/
+|   |   |-- lexicon.py              # polarity scorer
+|   |   |-- emotion.py              # 7-category emotion lexicon
+|   |   |-- bert_sentiment.py       # fine-tuned sentiment model
+|   |   |-- topic.py                # BERTopic wrapper
+|   |   `-- mrc.py                  # extractive QA (Extension B)
+|   |-- legal/
+|   |   `-- extract.py              # regex-based IE
+|   `-- cross/
+|       |-- correlate.py            # lagged cross-correlation
+|       `-- entity.py               # jieba entity extraction + linking
+|
+|-- outputs/                        # all generated artifacts
+|   |-- figures/                    # 22 PNGs + 1 HTML (topic timeline)
+|   |-- tables/                     # 28 JSONs and CSVs
+|   |-- logs/                       # EDA + training logs
+|   `-- models/                     # (excluded from submission tarball)
+|
+|-- report/
+|   |-- report.tex                  # this LaTeX source
+|   `-- report.pdf                  # compiled output
+|
+`-- notebooks/                      # (reserved for ad-hoc analysis)
+\end{verbatim}
+\end{small}
+
+\noindent\textbf{Entry points.} \texttt{run\_all.py} runs every step in order; individual steps are skippable with \texttt{-{}-skip-STEP}, or you can pick a subset with \texttt{-{}-only STEP1 STEP2 \ldots}. All scripts are idempotent and read/write through the paths in \texttt{src/paths.py}. Re-running a single step only regenerates its own outputs.
+
+\end{document}

@@ -1,0 +1,12 @@
+embed_dim: 200
+kernel_sizes: [2, 3, 4, 5]
+num_filters: 128
+dropout: 0.5
+max_length: 200
+vocab_size: 30000
+batch_size: 64
+learning_rate: 1.0e-3
+num_epochs: 20
+seed: 42
+cv_folds: 5
+output_dir: outputs/models/rumor_textcnn

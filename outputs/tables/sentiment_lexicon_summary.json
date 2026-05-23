@@ -1,0 +1,11 @@
+{
+  "total_news_scored": 502550,
+  "covid_news_scored": 256964,
+  "global_mean_score": -1.3850197990249726,
+  "covid_mean_score": -2.7915883158730406,
+  "label_distribution": {
+    "1": 400004,
+    "0": 77773,
+    "2": 24773
+  }
+}

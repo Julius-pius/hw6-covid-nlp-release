@@ -1,0 +1,7 @@
+{
+  "questions_news": 10,
+  "questions_legal": 6,
+  "news_contexts": 200,
+  "legal_contexts": 100,
+  "mean_top1_score": 12.446229487657547
+}
